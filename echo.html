@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Document</title>
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body>
+
+    <!-- 리액트 프로그램이 랜더링 될 영역 -->
+    <div id="app"></div>
+
+    <script type="text/babel">
+        // 부모인 루트 컴포넌트 정의
+        function App() {
+            const [status, setStatus] = React.useState("DISCONNECTED");
+            const [user, setUser] = React.useState("");
+            const [input, setInput] = React.useState(""); // 입력 텍스트 박스에 들어갈 바인드 변수
+            const [messageList, setMessageList] = React.useState([]); // 전송한 메세지가 보일 UI 가 변해야하므로 바인딩 변수로 선언
+
+            // 컴포넌트 내에서 바인딩 목적이 아니라 랜더링과 무관하게 컴포넌트의 생명주기 동안 유지되어야 하는 값은(저장공간) useRef 를 이용한다.
+            const wsRef = React.useRef(null); // wsRef 는 이 시점부터 ref 객체가 되며, 실제 데이터는 ref 안에 current property 에 담아야 한다.
+
+            function connect() {
+                if(wsRef.current && wsRef.current.readyState===WebSocket.OPEN) {  // 이미 접속이 되어 있다면, 이 아래의 코드가 진행되지 않도록 방어
+                    return;
+                }
+
+                // 웹소켓은 2011년 부터 표준화되었기 때문에 표준을 준수하는 모든 브라우저는 웹소켓을 보유하고 있다. 따라서 그냥 new 때리면 됨.
+                const ws = new WebSocket("ws://localhost:9991/ws/echo");
+                wsRef.current = ws;
+
+                setStatus("접속 중...");
+
+                // WebSocket 은 통신에 필요한 이벤트 핸들러를 지원
+                ws.onopen = ()=> {
+                    // 접속이 성공되었을 때 감지하는 이벤트 핸들러를 이용해 바인딩 변수인 status 값을 접속상태로 전환
+                    setStatus("CONNECTED");
+                }
+                ws.onclose = ()=> { // 접속이 해제되었을 때를 감지하는 이벤트 핸들러
+                    setStatus("DISCONNECTED");
+                }
+                ws.onerror = ()=> {
+                    setStatus("ERROR");
+                }
+                ws.onmessage = (서버로부터전달된메세지)=> {   // 서버로부터 메세지가 도착했을 때 동작하는 이벤트 핸들러
+                    console.log("서버로부터 메세지 도착", 서버로부터전달된메세지.data)
+                    setMessageList( 기존messageList => [...기존messageList, 서버로부터전달된메세지.data]);
+                }
+            }
+
+            const sendMessage = ()=>{
+                // 접속이 계속 유지되어 있을 때만 메세지 전송
+                if(!wsRef.current || wsRef.current.readyState!==WebSocket.OPEN) {  // 접속이 안되어 있으면, 메세지 보내는 코드 진행 방어
+                    return;
+                }
+
+                // 메세지 전송
+                // 보낸 사람, 보낼 메세지, 이모티콘
+                // 보낼 때 형식은 당연히 json. json 아니면 번거롭게 파싱해야되니까
+
+                let payload = {
+                    "id" : user,
+                    "message" : input,
+                    "icon" : "smile"
+                }
+                let data = JSON.stringify(payload); // 객체를 json 문자열로 변환
+                wsRef.current.send(data);
+                
+                // 메세지 보내고 나서는 placeholder 지우기
+                setInput("");
+            }
+
+            function disconnect() {
+                wsRef.current.close();  // 접속 끊기
+            }
+
+            return (
+                <div id="wrapper">
+                    <h2>WebSocket Echo Client</h2>
+                    <div>
+                        <b>Status: {status} </b>
+                    </div>
+
+                    <div>
+                        <button onClick={connect}>Connect</button>
+                        <button onClick={disconnect}>DisConnect</button>
+                    </div>
+
+                    <div>
+                        <div>
+                            <input type="text" value={user} placeholder="사용자 명" onChange={e=>setUser(e.target.value)} />
+                        </div>
+                        <div>
+                            <input type="text" value={input} placeholder="메세지 입력" onChange={입력했을때발생하는이벤트 => setInput(입력했을때발생하는이벤트.target.value)}
+                                onKeyUp={e => e.key === 'Enter' && sendMessage()}/>
+                        </div>
+                        <div>
+                            <select>
+                                <option value="smile">smile</option>
+                                <option value="cry">cry</option>
+                                <option value="angry">angry</option>
+                            </select>
+                        </div>
+                        <div>
+                            <button onClick={sendMessage}>Send</button>
+                        </div>
+                    </div>
+
+                    <div>
+                        <h4>Received Message</h4>
+                        <ul>
+                            {messageList.map( (messageList안의message, index)=>(<li key={index}>{messageList안의message}</li>) )
+                            }
+                        </ul>
+                    </div>
+
+                </div>
+            )
+        }
+        const root = ReactDOM.createRoot(document.getElementById("app"));
+        root.render(<App />);
+
+
+    </script>
+</body>
+</html>
