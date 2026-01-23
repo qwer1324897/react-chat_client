@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Document</title>
+    <style>
+        body{margin: 0;}
+
+        .wrapper{max-width: 460px; margin: 0px auto; padding: 40px 18px;}
+
+        .card{
+            background-color: aliceblue;
+            padding: 10px;
+            border-radius: 14px;
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.08);}
+        input{
+            width: 93%;
+            padding: 12px;
+            border-radius: 10px;
+            border: 1px solid #d9dbe3;
+            margin: 8px 0;
+        }
+        button {
+            width: 100%;
+            padding: 12px;
+            border: 0;
+            border-radius: 10px;
+            cursor: pointer;
+            background: #2e6cff;
+            color: white;
+            font-weight: 700;
+        }
+    </style>
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>    
+</head>
+<body>
+    <div id="app"></div>
+
+    <script type="text/babel">
+        function App() {
+
+            const [homepageId, setHomepageId] = React.useState("");
+            const [password, setPassword] = React.useState("");
+            
+            
+            function login() {
+
+                const payload= {
+                    homepageId: homepageId,
+                    password: password
+                }
+
+                fetch("http://localhost:9992/api/auth/login" ,{
+                    method:"POST",
+                    headers:{"Content-Type" : "application/json"},
+                    credentials: "include",
+                    body: JSON.stringify(payload)
+                })
+                .then(response => {
+                    if(!response.ok) throw Error("로그인 실패");
+                    return response.json();
+                    // 서버에서 전송되어온 json 문자열을 대상으로 객체 리터럴로 변환하면서
+                    // 동시에 Promise 생성 및 그 Promise 의 resolve(response.json())
+                })
+                .then(data => {
+                    console.log("서버의 응답", data);
+                    if(data.ok) {
+                        // alert("로그인 성공")
+                        location.href="chat.html";
+                    }
+                })
+                .catch(err => console.log(err));
+            }
+
+            return (
+                <div className="wrapper">
+                    <div className="card">
+                        <h2>로그인</h2>
+                        <input type="text" placeholder="아이디" value={homepageId} onChange={e=> setHomepageId(e.target.value)}/>
+                        <input type="password" placeholder="비밀번호" value={password} onChange={e=> setPassword(e.target.value)}/><p></p>
+                        <button onClick={login}>로그인</button><p></p>
+                        
+                        <div>로그인 실패</div>
+                    </div>
+                </div>
+            );
+        }
+
+        ReactDOM.createRoot(document.getElementById("app")).render(<App />);
+    </script>
+</body>
+</html>
