@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>STOMP Room Chat (React CDN)</title>
+
+  <!-- React CDN -->
+  <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+
+  <!-- Babel -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <!-- SockJS + STOMP (CDN) -->
+  <script src="https://cdn.jsdelivr.net/npm/sockjs-client@1/dist/sockjs.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/stompjs@2.3.3/lib/stomp.min.js"></script>
+
+  <style>
+    body { font-family: Arial, sans-serif; background:#f6f7fb; margin:0; }
+    .wrap { max-width: 980px; margin: 0 auto; padding: 18px; }
+    .card { background:white; border-radius: 14px; box-shadow: 0 6px 18px rgba(0,0,0,0.07); padding: 16px; }
+    .row { display:flex; gap:10px; flex-wrap: wrap; align-items:center; }
+    .row > * { margin: 4px 0; }
+    input, select { padding: 10px; border-radius: 10px; border: 1px solid #d9dbe3; outline: none; }
+    button { padding: 10px 14px; border: none; border-radius: 10px; cursor:pointer; }
+    button.primary { background:#2e6cff; color:white; }
+    button.ghost { background:#eef1ff; }
+    .status { font-size: 13px; color:#555; }
+    .chatBox { height: 420px; overflow:auto; background:#0b1020; color:#e9ecff; border-radius: 14px; padding: 12px; }
+    .msg { padding: 10px; border-radius: 12px; margin: 8px 0; background: rgba(255,255,255,0.06); }
+    .meta { font-size: 12px; opacity: 0.85; margin-bottom: 4px; }
+    .text { font-size: 14px; white-space: pre-wrap; }
+    .pill { display:inline-block; padding: 3px 8px; border-radius: 999px; background: rgba(255,255,255,0.14); margin-left: 6px; font-size: 12px; }
+  </style>
+</head>
+<body>
+<div id="app"></div>
+
+<script type="text/babel">
+
+    function App(){
+        // [참조 변수: 값이 바뀌어도 화면은 그대로. (렌더링 X, 내부적으로 값만 유지)]
+        // [접근할 때는 stompRef.current 형식으로 사용.]
+        const stompRef = React.useRef(null);  // stomp 객체를 담을 변수
+        const subRef = React.useRef(null);  // 구독 객체를 담을 변수
+        const chatBoxRef = React.useRef(null);  // 
+
+        // [컴포넌트 함께 UI 와 후킹되어있는 변수. UI와 묶여져 있다 해서 바인드 변수라고 함. 상태변수(state변수)라 부른다. useState로 선언]
+        // [값이 바뀌면 화면이 바뀜 (렌더링 O)]
+        const [status, setStatus] = React.useState("Disconnected");   // 현재 앱의 접속상태를 보여주는 부분을 출력하는 상태변수
+        const [roomId, setRoomId] = React.useState(""); // 사용자의 룸 번호를 보여주는 부분을 출력하는 상태변수.
+        const [name, setName] = React.useState(""); // 사용자명(닉네임)
+        const [emoji, setEmoji] = React.useState("😄"); // 이모티콘
+        const [message, setMessage] = React.useState(""); // 사용자가 입력한 메세지
+        const [messages, setMessages] = React.useState([]); // 메세지 출력에 사용 될 배열 상태변수
+
+        /*=========================================================
+            컴포넌트가 화면에 랜더링 될 때 웹서버에서 사용자 정보 가져오기
+            컴포넌트가 화면에 랜더링 될 때마다 호출되는 부수효과(side effect) 를 지원하는 메서드인 useEffect() 를 사용하자
+        ===========================================================*/
+        React.useEffect(()=>{
+            fetch("http://localhost:9992/api/auth/me", {
+                method:"GET",
+                credentials:"include" // 세션 쿠키를 주고 받으려면 반드시 이 옵션을 추가해야함. 누락된다면 브라우저가 쿠키를 전송하지 않음
+            })
+            .then(res => {
+                if(!res.ok) throw new Error("에러 발생")
+                return res.json(); // 성공한 경우, 응답정보를 js 객체 리터럴로 변환하여 여기서 반환되는 Promise 의 resolve() 안에 파라미터로 전달
+            })
+            .then(data => {
+                console.log("서버의 응답 정보는 ", data);  // {ok.true, name:"qwer"}
+                // 화면 우측의 사용자명 input에 채워넣기
+                setName(data.name);
+            })
+            .catch(err => console.log(err))
+        },[]);
+
+
+        /*=========================================================
+            채팅 목록(messages)이 갱신될 때마다 chatBox의 scrollTop을 최댓값으로 밀어주기
+            useEffect보다 한 단계 빠른 useLayoutEffect를 쓰면 화면 깜빡임 없이 부드럽게 스크롤된다
+        ===========================================================*/        
+        React.useLayoutEffect(() => {
+            if (chatBoxRef.current) {
+                // chatBox의 스크롤 위치를 맨 아래(전체 높이)로 설정
+                chatBoxRef.current.scrollTop = chatBoxRef.current.scrollHeight;
+            }
+        }, [messages]); // messages가 바뀔 때마다 실행. 감시대상을 감시.
+
+
+        /*============================================
+            채팅 서버 접속 시도
+        ==============================================*/
+        const connect = () =>{
+            if(stompRef.current && stompRef.current.connected) {  // 접속이 되어 있다면
+                return; // connect 버튼 눌러도 반응 없게 튕겨보내기
+            }
+
+            // WebSocket 은 표준이긴 하나, 환경에 따라 동작하지 않을 수도 있기에 미리 SocketJS 를 사용. 효과는 동일하다.
+            const sock = new SockJS("http://localhost:9992/ws/stomp");  // 스프링 부트 채팅서버
+            const stomp = Stomp.over(sock); // Stomp 는 멀티캐스팅 채팅을 구독(subscribe) 개념으로 단순화시켜 보다 쉽게 메세지간 통신을 구현할 수 있다.
+            // Stomp 는 WebSocket, Sock.js 기반 위에서 실행된다. 이 시점부터는 stomp 를 사용하면 된다.
+
+            // STOMP 를 이용한 서버 접속 시도.
+            // STOMP 의 connect() 메서드에는 매개변수가 3개 필요하다.
+            // 1. 2. 성공했을 때의 콜백함수 3. 실패했을 때의 콜백함수
+            stomp.connect({}, ()=>{  
+                setStatus("연결됨")
+                stompRef.current=stomp;  // stomp 는 지역변수라서 여기서 사용이 불가능한데, 그렇다고 전역변수를 선언하지 말고, 참조변수를 사용 왜?
+            },
+            (err)=>{
+                console.log(err);
+                setStatus("ERROR");
+            });
+        }
+
+
+        /*============================================
+            채팅방 입장(구독 신청)
+        [subscribe() 메서드]
+        인수 1 - 구독 주소 ex) /topic/room/room번호 이 topic 은 백엔드단에서 우리가 사전에 정한 접두어.
+                참고1) 구독 주소를 destination 이라 한다.
+                참고2) 구독 신청 시 구독 주소만 전송되는 것이 아니라, 구독 구분 id 도 함께 전송된다. ex) sub-0
+        인수 2 - 구독 요청 시 사용되는 값이 아니라, 구독 신청 후 서버에서 전송된 메세지를 처리할 콜백 함수.
+                즉, 같은 방에 있는 사용자들의 메세지를 수시로 받는 함수
+        ==============================================*/
+        const joinRoom = ()=> {
+            if (!stompRef.current || !stompRef.current.connected) {
+                alert("connect 버튼을 눌러 연결을 해주세요.");
+                return;
+            }
+            const valueRoomId = roomId.trim();  // 혹시라도 모를 공백 제거
+            if(!valueRoomId) {alert("입력하실 방 번호를 입력해주세요."); return;}
+
+            // 이미 구독된 정보가 있다면, 중복될 경우 꼬일 수 있으므로 구독 등록 전 등록을 해제.
+            if(subRef.current) {
+                subRef.current.unsubscribe();
+                subRef.current = null;
+            }
+
+            // 추후 다른 메서드 등에서 구독 객체를 접근하게 하기 위해 subRef 로 담아둠
+            subRef.current = stompRef.current.subscribe(`/topic/room/${valueRoomId}`, (message)=>{ // 이 주소는 백엔드단에 컨트롤러에 미리 @MessageMapping 을 해놓았음
+                // 서버에서 전송된 메세지가 message 로 들어옴
+                console.log("message is ", message);
+
+                // 실제적인 메세지 내용은 body 에 json 문자열로 들어있으므로 (스프링에서 @ResponseBody 를 했기 때문)
+                // 사용 전에 js 객체로 변환하여 사용. json 문자열 -> js 객체로 변환해주는 parse()를 사용하면 되겠지?
+                const body = JSON.parse(message.body);
+                console.log("서버에서 보내온 메세지 내용은 ", body);
+
+                // 기존 messages 배열에 body 를 추가한 새로운 배열을 반환하여 사용
+                setMessages(기존messages => [...기존messages, body]); // setter(setMessages) 에 의해 body가 기존 messages 배열에 들어감.
+            });
+        }
+
+
+        /*============================================
+            메세지 전송
+        ==============================================*/
+        const send = ()=> {
+            // 유효성 체크. 연결 여부 및 메세지 확인
+            if(!stompRef.current || !stompRef.current.connected) {
+                alert("connect 버튼을 눌러 연결을 해주세요.")
+                return;
+            }
+            if(!message) {return;}
+            // 서버가 ChatMessage 객체로 파라미터를 받고 있으므로, json 형태로 파라미터를 전송하자
+            const payload = {
+                name: name,
+                emoji: emoji,
+                message: message
+            }
+            console.log("payload 는 ", payload);
+            stompRef.current.send(`/app/room/${roomId}/send`,{},JSON.stringify(payload))
+            // 이 주소 역시 백엔드 단에서 컨트롤러에 미리 @MessageMapping 을 해놓았음
+            setMessage(""); // 전송 후 메세지창 내용 비우기
+        }
+
+
+        /*============================================
+            채팅 서버 접속 해제
+        ==============================================*/
+        const disconnect = () => {
+            try {
+                // 기존에 구독이 되어 있다면, 구독 해제.
+                if(subRef.current && stompRef.current) {
+                    subRef.current.unsubscribe(); // 구독 해제
+                    subRef.current = null;
+                }
+                if(stompRef.current) {  // 존재할 때만 해제
+                    stompRef.current.disconnect(()=>{});  // 접속 해제
+                    stompRef.current = null;  // 접속 해제와 동시에 변수값 다시 초기화.
+                }
+            } catch (error) {
+                
+            } finally {
+                // 접속해제가 오류가 난다고 해서 연결이 유지되는 오류가 날 수는 없다. 즉, 유저가 접속해제를 시도하면 어떠한 이유에서건 접속은 유지될 수 없다.
+                // 따라서 disconnect() 호출에 의한 접속해제 실패는 사실 상 아래와 같은 경우가 대부분이다.
+                // 1. 이미 서버가 연결을 먼저 끊은 경우. 서버의 네트워크 에러, 서버가 꺼져있다던가 등등
+                // 2. 소켓이 half-open 상태
+                setStatus("Disconnected");
+            }
+        }
+
+
+        return (
+            <div className="wrap">
+                <div className="card">
+                    <h2 style={{ margin: "0 0 10px 0" }}>Step2+3 - STOMP 채팅방(Room) (No Auth)</h2>
+
+                    <div className="row">
+                    <div className="status">
+                        <b>Status:</b> <span id="status">{status}</span>
+                        <span id="room-pill" className="pill" style={{ display: "none" }}>Room </span>
+                    </div>
+
+                    <div style={{ flex: 1 }}></div>
+
+                    <button className="ghost" id="btn-connect" onClick={connect}>Connect</button>
+                    <button className="ghost" id="btn-disconnect" onClick={disconnect}>Disconnect</button>
+                    </div>
+
+                    <hr style={{ border: 0, borderTop: "1px solid #eee", margin: "14px 0" }} />
+
+                    <div className="row">
+                    <input id="input-roomId" type="text" placeholder="" value={roomId} onChange={e=> setRoomId(e.target.value)}/>
+                    <button className="primary" id="btn-join" onClick={joinRoom}>Join Room</button>
+
+                    <div style={{ flex: 1 }}></div>
+
+                    <input
+                        id="input-nickname"
+                        type="text"
+                        placeholder="닉네임"
+                        value={name}
+                    />
+                    <select id="select-emoji" value={emoji} onChange={e=>setEmoji(e.target.value)}>
+                        <option value="🙂">🙂</option>
+                        <option value="😄">😄</option>
+                        <option value="😎">😎</option>
+                        <option value="🔥">🔥</option>
+                        <option value="🎉">🎉</option>
+                        <option value="✅">✅</option>
+                        <option value="⚠️">⚠️</option>
+                        <option value="❤️">❤️</option>
+                    </select>
+                    </div>
+
+                    <div style={{ marginTop: "14px" }} className="chatBox" id="chat-box" ref={chatBoxRef}>
+                        {
+                            messages.length === 0?
+                            <div id="empty-message" style={{ opacity: 0.75 }}>메시지가 없습니다. 채팅방에 참여한 후, 메시지를 보내보세요.</div>:
+                            (
+                                messages.map( (object, index)=> {  // index가 반복 횟수. object가 요소 하나하나에 해당.
+                                    return(
+                                        <div className="msg" >
+                                            <div className="meta">
+                                            <b>{object.emoji} {object.name} </b>
+                                            <span style={{ marginLeft: 8 }}>
+                                                {object.time}
+                                            </span>
+                                            </div>
+                                            <div className="text">{object.message}</div>
+                                        </div>
+                                    )
+                                })
+                            )
+                        }
+                    </div>
+
+                    <div className="row" style={{ marginTop: "12px" }}>
+                    <input
+                        id="input-message"
+                        style={{ flex: 1, minWidth: "260px" }}
+                        type="text"
+                        placeholder="메시지 입력"
+                        value={message}
+                        onChange={e=>setMessage(e.target.value)}
+                        onKeyDown={(e) => {
+                        // 한글 입력 중 엔터 시 중복 전송 방지 및 엔터 키 체크
+                        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                            send();
+                        }
+                    }}
+                    />
+                    <button className="primary" id="btn-send" onClick={send}>Send</button>
+                    </div>
+
+                    <div style={{ marginTop: "10px", fontSize: "12px", color: "#666" }}>
+                    WS 접속: <code>/ws/stomp</code> / 구독: <code>/topic/room/23</code> / 전송: <code>/app/room/23"/send</code>
+                    </div>
+                </div>
+            </div>
+        )
+    }    
+    
+    ReactDOM.createRoot(document.getElementById("app")).render(<App />);
+
+</script>    
+</body>
+</html>
